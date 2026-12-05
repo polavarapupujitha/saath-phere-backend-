@@ -20,3 +20,8 @@ class MessageResponse(BaseModel):
     file_url: Optional[str]
     is_read: bool
     created_at: datetime
+
+# Chat Media Upload Kosam Kotha Model
+class ChatMediaUploadRequest(BaseModel):
+    file_name: str
+    file_type: str

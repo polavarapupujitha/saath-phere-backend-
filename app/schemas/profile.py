@@ -11,7 +11,7 @@ class ProfileBase(BaseModel):
     height_cm: Optional[int] = Field(None, ge=100, le=250)
     religion: Optional[str] = None
     caste: Optional[str] = None
-    sub_caste: Optional[str] = None  # Sub-Caste add chesam
+    sub_caste: Optional[str] = None
     mother_tongue: Optional[str] = None
     location_city: Optional[str] = None
     location_state: Optional[str] = None
@@ -53,3 +53,7 @@ class PartnerPreferencesBase(BaseModel):
 class PhotoUploadRequest(BaseModel):
     file_name: str
     file_type: str = "image/jpeg"
+
+# Parent Flow Kosam Kotha Model
+class LinkParentRequest(BaseModel):
+    parent_email: str

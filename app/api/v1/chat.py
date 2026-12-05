@@ -2,9 +2,10 @@
 from fastapi import APIRouter, Depends, HTTPException
 from app.middleware.dependencies import get_current_user
 from app.schemas.common import SuccessResponse
-from app.schemas.chat import MessageCreate, ChatCreate
+from app.schemas.chat import MessageCreate, ChatCreate, ChatMediaUploadRequest
 from app.supabase_client import supabase_admin
 from datetime import datetime, timezone, timedelta
+import uuid
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
@@ -15,7 +16,6 @@ router = APIRouter(prefix="/chats", tags=["chats"])
 async def get_my_chats(user: dict = Depends(get_current_user)):
     """Get active chats (last 24 hours)"""
     user_id = user.get("sub")
-    # is_archived = False unna chats matrame Active
     res = supabase_admin.table("chats").select("*").or_(f"participant1_id.eq.{user_id},participant2_id.eq.{user_id}").eq("is_archived", False).execute()
     return SuccessResponse(data=res.data, message="Active chats fetched")
 
@@ -23,7 +23,6 @@ async def get_my_chats(user: dict = Depends(get_current_user)):
 async def get_archived_chats(user: dict = Depends(get_current_user)):
     """Get archived chats (older than 24 hours)"""
     user_id = user.get("sub")
-    # is_archived = True unna chats matrame Archived
     res = supabase_admin.table("chats").select("*").or_(f"participant1_id.eq.{user_id},participant2_id.eq.{user_id}").eq("is_archived", True).execute()
     return SuccessResponse(data=res.data, message="Archived chats fetched")
 
@@ -39,13 +38,11 @@ async def start_chat(payload: ChatCreate, user: dict = Depends(get_current_user)
     if user_id == receiver_id:
         raise HTTPException(status_code=400, detail="Cannot chat with yourself")
 
-    # Check if chat already exists
     existing = supabase_admin.table("chats").or_(
         f"and(participant1_id.eq.{user_id},participant2_id.eq.{receiver_id}),and(participant1_id.eq.{receiver_id},participant2_id.eq.{user_id})"
     ).execute()
 
     if existing.data:
-        # Okavela purathana chat archive ayyi unte, daanini malli active cheyali
         chat = existing.data[0]
         if chat.get("is_archived"):
             supabase_admin.table("chats").update({"is_archived": False, "last_message_at": datetime.now(timezone.utc).isoformat()}).eq("id", chat["id"]).execute()
@@ -53,7 +50,6 @@ async def start_chat(payload: ChatCreate, user: dict = Depends(get_current_user)
         
         return SuccessResponse(data=chat, message="Chat already exists")
 
-    # Create new chat
     new_chat = supabase_admin.table("chats").insert({
         "participant1_id": user_id,
         "participant2_id": receiver_id
@@ -96,10 +92,9 @@ async def send_message(chat_id: str, payload: MessageCreate, user: dict = Depend
     
     new_msg = supabase_admin.table("messages").insert(msg_data).execute()
     
-    # Update chat's last_message_at and ensure it's not archived
     supabase_admin.table("chats").update({
         "last_message_at": datetime.now(timezone.utc).isoformat(),
-        "is_archived": False # Message pamipisthe chat malli active avvali
+        "is_archived": False 
     }).eq("id", chat_id).execute()
 
     return SuccessResponse(data=new_msg.data[0], message="Message sent")
@@ -113,7 +108,42 @@ async def delete_message(chat_id: str, message_id: str, user: dict = Depends(get
     if not msg.data:
         raise HTTPException(status_code=404, detail="Message not found or you are not the sender")
 
-    # Soft Delete
     supabase_admin.table("messages").update({"is_deleted": True}).eq("id", message_id).execute()
     
     return SuccessResponse(data={}, message="Message deleted successfully")
+
+# ==========================================
+# CHAT MEDIA UPLOAD API
+# ==========================================
+@router.post("/{chat_id}/upload-url", response_model=SuccessResponse)
+async def get_chat_upload_url(chat_id: str, payload: ChatMediaUploadRequest, user: dict = Depends(get_current_user)):
+    """Generate a secure signed URL for uploading chat media (images/files)"""
+    user_id = user.get("sub")
+    
+    # Check if user is part of this chat
+    chat = supabase_admin.table("chats").select("*").eq("id", chat_id).or_(f"participant1_id.eq.{user_id},participant2_id.eq.{user_id}").execute()
+    if not chat.data:
+        raise HTTPException(status_code=403, detail="Access denied to this chat")
+
+    # Validate file type (Security Check)
+    allowed_types = ["image/jpeg", "image/png", "image/webp", "application/pdf", "audio/mpeg"]
+    if payload.file_type not in allowed_types:
+        raise HTTPException(status_code=400, detail="Invalid file type. Only JPG, PNG, WebP, PDF, Audio allowed.")
+
+    file_extension = payload.file_name.split(".")[-1]
+    file_path = f"chat_{chat_id}/{uuid.uuid4()}.{file_extension}"
+
+    try:
+        # Create signed upload URL for 'chat-media' bucket
+        res = supabase_admin.storage.from_("chat-media").create_signed_upload_url(file_path)
+        
+        return SuccessResponse(
+            data={
+                "upload_url": res["signed_url"],
+                "file_path": file_path,
+                "token": res["token"]
+            },
+            message="Chat media upload URL generated"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate URL: {str(e)}")

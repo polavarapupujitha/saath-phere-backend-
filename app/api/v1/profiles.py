@@ -4,13 +4,17 @@ from app.middleware.dependencies import get_current_user
 from app.schemas.common import SuccessResponse
 from app.schemas.profile import (
     ProfileBase, FamilyDetailsBase, EducationCareerBase,
-    HoroscopeBase, PartnerPreferencesBase, PhotoUploadRequest
+    HoroscopeBase, PartnerPreferencesBase, PhotoUploadRequest,
+    LinkParentRequest
 )
 from app.supabase_client import supabase_admin
 import uuid
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
+# ==========================================
+# GET PROFILE
+# ==========================================
 @router.get("/me", response_model=SuccessResponse)
 async def get_my_profile(user: dict = Depends(get_current_user)):
     user_id = user.get("sub")
@@ -31,6 +35,9 @@ async def get_my_profile(user: dict = Depends(get_current_user)):
         message="Profile fetched successfully"
     )
 
+# ==========================================
+# UPDATE PROFILE SECTIONS
+# ==========================================
 @router.put("/me/basic", response_model=SuccessResponse)
 async def update_basic_profile(payload: ProfileBase, user: dict = Depends(get_current_user)):
     user_id = user.get("sub")
@@ -103,20 +110,15 @@ async def get_photo_upload_url(payload: PhotoUploadRequest, user: dict = Depends
     """Generate a secure signed URL for photo upload"""
     user_id = user.get("sub")
     
-    # 1. Validate file type (Security Check)
     allowed_types = ["image/jpeg", "image/png", "image/webp"]
     if payload.file_type not in allowed_types:
         raise HTTPException(status_code=400, detail="Invalid file type. Only JPG, PNG, WebP allowed.")
 
-    # 2. Generate unique file path
     file_extension = payload.file_name.split(".")[-1]
     file_path = f"{user_id}/{uuid.uuid4()}.{file_extension}"
 
     try:
-        # 3. Create Signed Upload URL (Valid for 1 hour)
         res = supabase_admin.storage.from_("profile-photos").create_signed_upload_url(file_path)
-        
-        # 4. Save metadata in DB
         supabase_admin.table("profile_photos").insert({
             "user_id": user_id,
             "file_path": file_path,
@@ -124,12 +126,42 @@ async def get_photo_upload_url(payload: PhotoUploadRequest, user: dict = Depends
         }).execute()
 
         return SuccessResponse(
-            data={
-                "upload_url": res["signed_url"],
-                "file_path": file_path,
-                "token": res["token"]
-            },
+            data={"upload_url": res["signed_url"], "file_path": file_path, "token": res["token"]},
             message="Upload URL generated successfully"
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate URL: {str(e)}")
+
+# ==========================================
+# PARENT FLOW APIs
+# ==========================================
+@router.post("/me/link-parent", response_model=SuccessResponse)
+async def link_parent(payload: LinkParentRequest, user: dict = Depends(get_current_user)):
+    """Link a parent account to the user's profile"""
+    user_id = user.get("sub")
+    
+    parent_res = supabase_admin.table("users").select("id").eq("email", payload.parent_email).execute()
+    if not parent_res.data:
+        raise HTTPException(status_code=404, detail="Parent email not found")
+    
+    parent_id = parent_res.data[0]["id"]
+    supabase_admin.table("profiles").update({"parent_id": parent_id}).eq("user_id", user_id).execute()
+    
+    return SuccessResponse(data={}, message="Parent linked successfully")
+
+@router.put("/me/approve", response_model=SuccessResponse)
+async def approve_profile(user: dict = Depends(get_current_user)):
+    """Parent approves the linked profiles"""
+    role = user.get("role", "user") 
+    if role not in ["parent_guardian", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Only parents can approve profiles")
+    
+    user_id = user.get("sub")
+    
+    try:
+        res = supabase_admin.table("profiles").update({"is_parent_approved": True}).eq("parent_id", user_id).execute()
+        if not res.data:
+            raise HTTPException(status_code=404, detail="No linked profiles found to approve")
+        return SuccessResponse(data=res.data, message="Profiles approved by parent")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to approve profile: {str(e)}")
