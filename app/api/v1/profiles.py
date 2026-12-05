@@ -1,12 +1,13 @@
 """Profile APIs — Create, Read, Update user details (§6A.1)"""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from app.middleware.dependencies import get_current_user
 from app.schemas.common import SuccessResponse
 from app.schemas.profile import (
     ProfileBase, FamilyDetailsBase, EducationCareerBase,
-    HoroscopeBase, PartnerPreferencesBase
+    HoroscopeBase, PartnerPreferencesBase, PhotoUploadRequest
 )
 from app.supabase_client import supabase_admin
+import uuid
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
@@ -93,3 +94,42 @@ async def update_preferences(payload: PartnerPreferencesBase, user: dict = Depen
         data["user_id"] = user_id
         supabase_admin.table("partner_preferences").insert(data).execute()
     return SuccessResponse(data=data, message="Partner preferences updated")
+
+# ==========================================
+# PHOTO UPLOAD API
+# ==========================================
+@router.post("/me/photos/upload-url", response_model=SuccessResponse)
+async def get_photo_upload_url(payload: PhotoUploadRequest, user: dict = Depends(get_current_user)):
+    """Generate a secure signed URL for photo upload"""
+    user_id = user.get("sub")
+    
+    # 1. Validate file type (Security Check)
+    allowed_types = ["image/jpeg", "image/png", "image/webp"]
+    if payload.file_type not in allowed_types:
+        raise HTTPException(status_code=400, detail="Invalid file type. Only JPG, PNG, WebP allowed.")
+
+    # 2. Generate unique file path
+    file_extension = payload.file_name.split(".")[-1]
+    file_path = f"{user_id}/{uuid.uuid4()}.{file_extension}"
+
+    try:
+        # 3. Create Signed Upload URL (Valid for 1 hour)
+        res = supabase_admin.storage.from_("profile-photos").create_signed_upload_url(file_path)
+        
+        # 4. Save metadata in DB
+        supabase_admin.table("profile_photos").insert({
+            "user_id": user_id,
+            "file_path": file_path,
+            "is_primary": False
+        }).execute()
+
+        return SuccessResponse(
+            data={
+                "upload_url": res["signed_url"],
+                "file_path": file_path,
+                "token": res["token"]
+            },
+            message="Upload URL generated successfully"
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate URL: {str(e)}")

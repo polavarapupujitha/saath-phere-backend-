@@ -11,6 +11,7 @@ class ProfileBase(BaseModel):
     height_cm: Optional[int] = Field(None, ge=100, le=250)
     religion: Optional[str] = None
     caste: Optional[str] = None
+    sub_caste: Optional[str] = None  # Sub-Caste add chesam
     mother_tongue: Optional[str] = None
     location_city: Optional[str] = None
     location_state: Optional[str] = None
@@ -43,5 +44,12 @@ class PartnerPreferencesBase(BaseModel):
     height_min_cm: Optional[int] = None
     height_max_cm: Optional[int] = None
     religion_preference: Optional[str] = None
+    caste_preference: Optional[str] = None
+    sub_caste_preference: Optional[str] = None 
     education_preference: Optional[str] = None
     location_preference: Optional[str] = None
+
+# Photo Upload Kosam Kotha Model
+class PhotoUploadRequest(BaseModel):
+    file_name: str
+    file_type: str = "image/jpeg"
